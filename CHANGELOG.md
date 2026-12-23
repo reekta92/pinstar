@@ -2,6 +2,19 @@
 
 All notable changes to pinstar are documented in this file.
 
+## [1.1.7] - 2026-12-23
+
+### Added
+
+- Own validated saved-data edits and semantic history
+
+### Fixed
+
+- Refresh serde and affected transitive dependencies
+
+### Miscellaneous
+
+- Integrate Pinstar 1.1.6 before releasing Canvas edits
 ## [1.1.6] - 2026-11-21
 
 ### Fixed
@@ -12,6 +25,10 @@ All notable changes to pinstar are documented in this file.
 
 - Bump uuid from 1.29.0 to 1.29.2
 - Bump ratatui-textarea from 0.9.3 to 0.9.4
+
+### Release
+
+- V1.1.6
 ## [1.1.5] - 2026-11-02
 
 ### Added
