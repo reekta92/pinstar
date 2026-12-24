@@ -62,6 +62,8 @@ pub fn menu_item_shortcut_char(menu_type: PinstarMenuType, item: &str) -> Option
             "Delete Connection" => Some('d'),
             "Rename Node" => Some('r'),
             "Resize Node" => Some('s'),
+            "Duplicate Node" => Some('u'),
+            "Copy Node" => Some('y'),
             "Set Shape..." => Some('p'),
             "Set Color..." => Some('o'),
             "Delete All Connections" => Some('b'),
@@ -69,6 +71,7 @@ pub fn menu_item_shortcut_char(menu_type: PinstarMenuType, item: &str) -> Option
             "Add Text Node" => Some('t'),
             "Add Group" => Some('g'),
             "Add Image Node" => Some('m'),
+            "Paste" => Some('v'),
             _ => None,
         },
         PinstarMenuType::Editor => match item {
@@ -137,6 +140,8 @@ pub fn menu_specs(
                     "Delete Connection",
                     "Rename Node",
                     "Resize Node",
+                    "Duplicate Node",
+                    "Copy Node",
                     "Set Shape...",
                     "Set Color...",
                     "Delete All Connections",
@@ -422,7 +427,9 @@ mod tests {
             PinstarMenuType::Canvas,
         );
         assert_eq!(menu.find_shortcut('C'), Some(0)); // Create Connection
-        assert_eq!(menu.find_shortcut('x'), Some(6)); // Delete Node
+        assert_eq!(menu.find_shortcut('u'), Some(4)); // Duplicate Node
+        assert_eq!(menu.find_shortcut('y'), Some(5)); // Copy Node
+        assert_eq!(menu.find_shortcut('x'), Some(8)); // Delete Node
     }
 
     #[test]
