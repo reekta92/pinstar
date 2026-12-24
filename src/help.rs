@@ -40,6 +40,9 @@ pub fn help_content(
                         ("i / Enter", "Edit selected node content"),
                         ("r", "Rename selected node (ID)"),
                         ("s", "Resize selected node"),
+                        ("Ctrl+C", "Copy selected node(s)"),
+                        ("Ctrl+V", "Paste copied node(s)"),
+                        ("Ctrl+D", "Duplicate selected node(s)"),
                         ("a", "Open context menu"),
                         ("x", "Delete selected node"),
                         ("o", "Set node color"),
@@ -160,6 +163,8 @@ pub fn help_content(
                         ("Delete Connection", "Remove connection to another node"),
                         ("Rename Node", "Change node ID / name"),
                         ("Resize Node", "Drag to resize"),
+                        ("Duplicate Node", "Clone selected node(s) with offset"),
+                        ("Copy Node", "Copy selected node(s) to clipboard"),
                         ("Set Shape", "Pick geometric shape"),
                         ("Set Color", "Pick color preset"),
                         ("Delete All Connections", "Remove all edges"),
@@ -171,6 +176,7 @@ pub fn help_content(
                     vec![
                         ("Add Text Node", "Create new empty text node"),
                         ("Add Group", "Create group container (canvas only)"),
+                        ("Paste", "Paste copied node(s) at cursor"),
                     ],
                 ),
                 (
