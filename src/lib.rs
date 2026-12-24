@@ -37,7 +37,7 @@ pub use menu::{
 pub use overlay::{MarqueeState, draw_canvas_rect_filled, muted_canvas_selection_fill};
 pub use render::draw_pinstar_view;
 pub use selection::Selection;
-pub use state::{PinstarHelpTab, PinstarSnapshot, PinstarState, RenameMode};
+pub use state::{CanvasClipboard, PinstarHelpTab, PinstarSnapshot, PinstarState, RenameMode};
 pub use textsel::MouseTextSelection;
 pub use theme::ThemeColors;
 

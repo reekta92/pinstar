@@ -60,6 +60,40 @@ pub struct PinstarSnapshot {
     pub has_layout_override: bool,
 }
 
+/// Copied canvas nodes and internal edges stored for paste operations.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CanvasClipboard {
+    pub nodes: Vec<crate::data::CanvasNode>,
+    pub edges: Vec<crate::data::CanvasEdge>,
+    pub primary_id: Option<String>,
+    pub paste_count: usize,
+}
+
+const DUPLICATE_OFFSET_X: f64 = 40.0;
+const DUPLICATE_OFFSET_Y: f64 = 40.0;
+
+fn unique_node_id(used: &mut std::collections::HashSet<String>, is_group: bool) -> String {
+    let prefix = if is_group { "group_" } else { "node_" };
+    loop {
+        let id = format!(
+            "{prefix}{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        );
+        if used.insert(id.clone()) {
+            return id;
+        }
+    }
+}
+
+fn unique_edge_id(used: &mut std::collections::HashSet<String>) -> String {
+    loop {
+        let id = format!("edge_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        if used.insert(id.clone()) {
+            return id;
+        }
+    }
+}
+
 /// Which flavor of rename the popup performs: clin renames the node title,
 /// the standalone bin renames the node id (rewiring edges).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +161,7 @@ pub struct PinstarState {
     pub has_layout_override: bool,
     pub undo_stack: Vec<PinstarSnapshot>,
     pub redo_stack: Vec<PinstarSnapshot>,
+    pub clipboard: Option<CanvasClipboard>,
     // clin-side interaction state
     pub(crate) mouse_selection: MouseTextSelection,
     pub(crate) text_selection_target: Option<PinstarTextField>,
@@ -228,6 +263,7 @@ impl PinstarState {
             has_layout_override,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            clipboard: None,
             mouse_selection: MouseTextSelection::default(),
             text_selection_target: None,
             floating_editor_rect: None,
@@ -1116,12 +1152,21 @@ impl PinstarState {
     }
 
     pub fn open_context_menu(&mut self, x: u16, y: u16, canvas_x: f64, canvas_y: f64) {
-        let specs = menu_specs(
+        let selected_node = self.selection.primary.is_some();
+        let mut specs = menu_specs(
             PinstarMenuType::Canvas,
-            self.selection.primary.is_some(),
+            selected_node,
             self.format,
             self.settings.enable_image_nodes,
         );
+        if !selected_node && self.has_clipboard() {
+            let mut spec = crate::menu::MenuItemSpec::new("Paste");
+            if let Some(c) = crate::menu::menu_item_shortcut_char(PinstarMenuType::Canvas, "Paste")
+            {
+                spec = spec.shortcut(c);
+            }
+            specs.push(spec);
+        }
         self.context_menu_pos = (canvas_x, canvas_y);
         self.context_menu = Some(PinstarContextMenu::new(
             x,
@@ -1393,6 +1438,198 @@ impl PinstarState {
         formats::apply_hierarchical_layout(&mut self.data);
         self.has_layout_override = false;
         let _ = self.save();
+    }
+
+    pub fn has_clipboard(&self) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|clip| !clip.nodes.is_empty())
+    }
+
+    fn snapshot_selected_elements(&self) -> Option<CanvasClipboard> {
+        let ids = self.selection.all();
+        if ids.is_empty() {
+            return None;
+        }
+        let nodes: Vec<_> = self
+            .data
+            .nodes
+            .iter()
+            .filter(|node| ids.contains(node.id()))
+            .cloned()
+            .collect();
+        if nodes.is_empty() {
+            return None;
+        }
+        let edges: Vec<_> = self
+            .data
+            .edges
+            .iter()
+            .filter(|edge| ids.contains(&edge.from_node) && ids.contains(&edge.to_node))
+            .cloned()
+            .collect();
+        let primary_id = self
+            .selection
+            .primary
+            .as_ref()
+            .filter(|id| ids.contains(*id))
+            .cloned();
+        Some(CanvasClipboard {
+            nodes,
+            edges,
+            primary_id,
+            paste_count: 0,
+        })
+    }
+
+    fn insert_cloned_elements(
+        &mut self,
+        nodes: &[crate::data::CanvasNode],
+        edges: &[crate::data::CanvasEdge],
+        primary_id: Option<&str>,
+        dx: f64,
+        dy: f64,
+    ) -> bool {
+        if nodes.is_empty() {
+            return false;
+        }
+        let mut id_map = std::collections::HashMap::new();
+        let mut new_ids = Vec::with_capacity(nodes.len());
+        let _ = self.edit_data(|data| {
+            let mut used_node_ids: std::collections::HashSet<String> =
+                data.nodes.iter().map(|n| n.id().to_string()).collect();
+            let mut used_edge_ids: std::collections::HashSet<String> =
+                data.edges.iter().map(|e| e.id.clone()).collect();
+            let mut group_insert_idx = data
+                .nodes
+                .iter()
+                .take_while(|n| matches!(n, crate::data::CanvasNode::Group(_)))
+                .count();
+
+            for node in nodes {
+                let is_group = matches!(node, crate::data::CanvasNode::Group(_));
+                let new_id = unique_node_id(&mut used_node_ids, is_group);
+                let (x, y) = node.pos();
+                let mut cloned = node.clone();
+                cloned.set_id(new_id.clone());
+                cloned.set_pos(camera::clamp_world(x + dx), camera::clamp_world(y + dy));
+                id_map.insert(node.id().to_string(), new_id.clone());
+                new_ids.push(new_id);
+                if is_group {
+                    data.nodes.insert(group_insert_idx, cloned);
+                    group_insert_idx += 1;
+                } else {
+                    data.nodes.push(cloned);
+                }
+            }
+
+            for edge in edges {
+                if let (Some(from_node), Some(to_node)) =
+                    (id_map.get(&edge.from_node), id_map.get(&edge.to_node))
+                {
+                    let mut cloned = edge.clone();
+                    cloned.id = unique_edge_id(&mut used_edge_ids);
+                    cloned.from_node = from_node.clone();
+                    cloned.to_node = to_node.clone();
+                    data.edges.push(cloned);
+                }
+            }
+
+            Ok(())
+        });
+
+        let Some(first_id) = new_ids.first() else {
+            return false;
+        };
+        if self.data.node(first_id).is_none() {
+            return false;
+        }
+
+        let new_primary = primary_id
+            .and_then(|id| id_map.get(id))
+            .cloned()
+            .or_else(|| new_ids.first().cloned());
+        let mut extra: std::collections::HashSet<String> = new_ids.into_iter().collect();
+        if let Some(primary) = &new_primary {
+            extra.remove(primary);
+        }
+        self.selection.replace_set(extra, new_primary);
+        self.selected_edge_id = None;
+        true
+    }
+
+    /// Copy the current node selection (and internal edges) into the canvas clipboard.
+    pub fn copy_selected_nodes(&mut self) -> bool {
+        let Some(clip) = self.snapshot_selected_elements() else {
+            return false;
+        };
+        self.clipboard = Some(clip);
+        true
+    }
+
+    /// Paste copied elements with a cascading offset from their copied position.
+    pub fn paste_nodes(&mut self) -> bool {
+        let Some(clip) = self.clipboard.clone() else {
+            return false;
+        };
+        if clip.nodes.is_empty() {
+            return false;
+        }
+        let step = (clip.paste_count + 1) as f64;
+        let inserted = self.insert_cloned_elements(
+            &clip.nodes,
+            &clip.edges,
+            clip.primary_id.as_deref(),
+            DUPLICATE_OFFSET_X * step,
+            DUPLICATE_OFFSET_Y * step,
+        );
+        if inserted && let Some(clipboard) = &mut self.clipboard {
+            clipboard.paste_count += 1;
+        }
+        inserted
+    }
+
+    /// Paste copied elements so their bounding-box top-left lands at `(x, y)`.
+    pub fn paste_nodes_at(&mut self, x: f64, y: f64) -> bool {
+        let Some(clip) = self.clipboard.clone() else {
+            return false;
+        };
+        if clip.nodes.is_empty() {
+            return false;
+        }
+        let min_x = clip
+            .nodes
+            .iter()
+            .map(|n| n.pos().0)
+            .reduce(f64::min)
+            .unwrap_or(0.0);
+        let min_y = clip
+            .nodes
+            .iter()
+            .map(|n| n.pos().1)
+            .reduce(f64::min)
+            .unwrap_or(0.0);
+        self.insert_cloned_elements(
+            &clip.nodes,
+            &clip.edges,
+            clip.primary_id.as_deref(),
+            x - min_x,
+            y - min_y,
+        )
+    }
+
+    /// Duplicate the current node selection in-place with an offset without touching the clipboard.
+    pub fn duplicate_selected_nodes(&mut self) -> bool {
+        let Some(snapshot) = self.snapshot_selected_elements() else {
+            return false;
+        };
+        self.insert_cloned_elements(
+            &snapshot.nodes,
+            &snapshot.edges,
+            snapshot.primary_id.as_deref(),
+            DUPLICATE_OFFSET_X,
+            DUPLICATE_OFFSET_Y,
+        )
     }
 
     pub fn add_text_node(&mut self, x: f64, y: f64) {
@@ -2153,5 +2390,169 @@ mod tests {
         // Center of the middle cell maps to the viewport center.
         assert!((cx - 0.5).abs() < 1e-9);
         assert!((cy - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duplicate_clones_all_node_types_offsets_and_undoes_in_one_step() {
+        let nodes = vec![
+            crate::data::CanvasNode::Group(crate::data::GroupNode {
+                id: "g1".into(),
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+                label: Some("Grp".into()),
+                color: Some("#4caf50".into()),
+            }),
+            crate::data::CanvasNode::Text(crate::data::TextNode {
+                id: "t1".into(),
+                x: 10.0,
+                y: 20.0,
+                width: 200.0,
+                height: 100.0,
+                text: "Hello".into(),
+                title: Some("Card".into()),
+                color: Some("#ff5252".into()),
+                shape: crate::data::NodeShape::Diamond,
+            }),
+            crate::data::CanvasNode::File(crate::data::FileNode {
+                id: "f1".into(),
+                x: 250.0,
+                y: 20.0,
+                width: 180.0,
+                height: 90.0,
+                file: "note.md".into(),
+                subpath: Some("#heading".into()),
+                title: Some("File".into()),
+                color: None,
+            }),
+            crate::data::CanvasNode::Link(crate::data::LinkNode {
+                id: "l1".into(),
+                x: 500.0,
+                y: 20.0,
+                width: 150.0,
+                height: 80.0,
+                url: "https://example.com".into(),
+                title: None,
+                color: None,
+            }),
+        ];
+        let edges = vec![
+            crate::data::CanvasEdge {
+                id: "e_internal".into(),
+                from_node: "t1".into(),
+                from_side: Some("right".into()),
+                to_node: "f1".into(),
+                to_side: Some("left".into()),
+                label: Some("rel".into()),
+                color: Some("#2196f3".into()),
+                style: crate::data::EdgeStyle::Dashed,
+            },
+            crate::data::CanvasEdge {
+                id: "e_external".into(),
+                from_node: "f1".into(),
+                from_side: None,
+                to_node: "l1".into(),
+                to_side: None,
+                label: None,
+                color: None,
+                style: crate::data::EdgeStyle::Solid,
+            },
+        ];
+        let (_dir, mut s) = canvas_with(nodes, edges);
+        assert!(!s.duplicate_selected_nodes());
+
+        // Select g1, t1 (primary), f1 — leave l1 unselected.
+        let mut extra = std::collections::HashSet::new();
+        extra.insert("g1".into());
+        extra.insert("f1".into());
+        s.selection.replace_set(extra, Some("t1".into()));
+
+        assert!(s.duplicate_selected_nodes());
+        assert_eq!(s.data.nodes.len(), 7);
+        assert_eq!(s.data.edges.len(), 3); // internal edge cloned; external edge not cloned
+        assert_eq!(s.undo_stack.len(), 1);
+        assert!(!s.has_clipboard()); // duplicate does not touch clipboard
+
+        // Groups stay before non-group nodes.
+        assert!(matches!(s.data.nodes[0], crate::data::CanvasNode::Group(_)));
+        assert!(matches!(s.data.nodes[1], crate::data::CanvasNode::Group(_)));
+
+        // Selection moved to the 3 new clones; primary matches cloned t1.
+        assert_eq!(s.selection.count(), 3);
+        let new_primary = s.selection.primary.clone().unwrap();
+        assert_ne!(new_primary, "t1");
+        let cloned_text = s.data.node(&new_primary).unwrap();
+        assert_eq!(cloned_text.pos(), (50.0, 60.0));
+        assert_eq!(cloned_text.text(), "Hello");
+        assert_eq!(cloned_text.title(), Some("Card"));
+        assert_eq!(cloned_text.shape(), crate::data::NodeShape::Diamond);
+
+        // Cloned internal edge connects the cloned t1 and cloned f1.
+        let cloned_edge = s
+            .data
+            .edges
+            .iter()
+            .find(|e| e.id != "e_internal" && e.id != "e_external")
+            .unwrap();
+        assert_eq!(cloned_edge.from_node, new_primary);
+        assert_ne!(cloned_edge.to_node, "f1");
+        assert!(s.selection.is_selected(&cloned_edge.to_node));
+        assert_eq!(cloned_edge.label.as_deref(), Some("rel"));
+        assert_eq!(cloned_edge.style, crate::data::EdgeStyle::Dashed);
+
+        // Single undo removes all cloned nodes and edges.
+        s.undo().unwrap();
+        assert_eq!(s.data.nodes.len(), 4);
+        assert_eq!(s.data.edges.len(), 2);
+        s.redo().unwrap();
+        assert_eq!(s.data.nodes.len(), 7);
+        assert_eq!(s.data.edges.len(), 3);
+    }
+
+    #[test]
+    fn copy_and_paste_cascade_and_survive_original_deletion() {
+        let (_dir, mut s) = canvas_with(
+            vec![text_node("a", 10.0, 20.0), text_node("b", 110.0, 50.0)],
+            vec![],
+        );
+        assert!(!s.copy_selected_nodes());
+        assert!(!s.paste_nodes());
+
+        s.selection.select_only("a".into());
+        assert!(s.copy_selected_nodes());
+        assert!(s.has_clipboard());
+
+        // Delete original after copying; paste still reproduces the snapshot.
+        s.delete_selected_node();
+        assert_eq!(s.data.nodes.len(), 1);
+
+        assert!(s.paste_nodes());
+        let first_id = s.selection.primary.clone().unwrap();
+        assert_eq!(s.data.node(&first_id).unwrap().pos(), (50.0, 60.0));
+
+        // Second paste cascades by another offset step.
+        assert!(s.paste_nodes());
+        let second_id = s.selection.primary.clone().unwrap();
+        assert_ne!(second_id, first_id);
+        assert_eq!(s.data.node(&second_id).unwrap().pos(), (90.0, 100.0));
+
+        // Paste at explicit canvas coordinates lands top-left there.
+        assert!(s.paste_nodes_at(300.0, 400.0));
+        let third_id = s.selection.primary.clone().unwrap();
+        assert_eq!(s.data.node(&third_id).unwrap().pos(), (300.0, 400.0));
+    }
+
+    #[test]
+    fn duplicate_works_in_flowchart_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flow.dot");
+        std::fs::write(&path, "digraph G {\n  a [label=\"Start\"];\n}\n").unwrap();
+        let mut s = PinstarState::load(&path).unwrap();
+        s.selection.select_only("a".into());
+        assert!(s.duplicate_selected_nodes());
+        assert_eq!(s.data.nodes.len(), 2);
+        let reloaded = PinstarState::load(&path).unwrap();
+        assert_eq!(reloaded.data.nodes.len(), 2);
     }
 }

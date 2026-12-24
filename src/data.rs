@@ -256,12 +256,42 @@ impl CanvasNode {
         }
     }
 
+    pub fn set_id(&mut self, id: String) {
+        match self {
+            CanvasNode::Text(n) => n.id = id,
+            CanvasNode::File(n) => n.id = id,
+            CanvasNode::Link(n) => n.id = id,
+            CanvasNode::Group(n) => n.id = id,
+        }
+    }
+
     pub fn pos(&self) -> (f64, f64) {
         match self {
             CanvasNode::Text(n) => (n.x, n.y),
             CanvasNode::File(n) => (n.x, n.y),
             CanvasNode::Link(n) => (n.x, n.y),
             CanvasNode::Group(n) => (n.x, n.y),
+        }
+    }
+
+    pub fn set_pos(&mut self, x: f64, y: f64) {
+        match self {
+            CanvasNode::Text(n) => {
+                n.x = x;
+                n.y = y;
+            }
+            CanvasNode::File(n) => {
+                n.x = x;
+                n.y = y;
+            }
+            CanvasNode::Link(n) => {
+                n.x = x;
+                n.y = y;
+            }
+            CanvasNode::Group(n) => {
+                n.x = x;
+                n.y = y;
+            }
         }
     }
 
