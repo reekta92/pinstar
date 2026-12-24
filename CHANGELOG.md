@@ -2,6 +2,16 @@
 
 All notable changes to pinstar are documented in this file.
 
+## [1.1.8] - 2026-12-24
+
+### Added
+
+- Add copy, paste, and duplicate for canvas elements
+
+### Miscellaneous
+
+- Bump lru from 0.19.0 to 0.19.2
+- Bump ratatui-textarea from 0.9.4 to 0.9.5
 ## [1.1.7] - 2026-12-23
 
 ### Added
@@ -15,6 +25,10 @@ All notable changes to pinstar are documented in this file.
 ### Miscellaneous
 
 - Integrate Pinstar 1.1.6 before releasing Canvas edits
+
+### Release
+
+- V1.1.7
 ## [1.1.6] - 2026-11-21
 
 ### Fixed
