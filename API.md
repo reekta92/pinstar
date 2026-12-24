@@ -200,6 +200,10 @@ let error = state.take_save_error();     // display eager-save failures in the h
 state.sync_to_raw_editor();              // data → raw editor text
 state.sync_from_raw_editor()?;           // raw editor text → data
 state.rename_node_title(new_title);      // rename selected node
+state.copy_selected_nodes();             // copy selected nodes + internal edges
+state.paste_nodes();                     // paste clipboard with cascading offset
+state.paste_nodes_at(x, y);              // paste clipboard anchored at canvas (x, y)
+state.duplicate_selected_nodes();        // duplicate selection in-place with offset
 state.add_image_node_with(path, x, y);   // add image node at position
 state.toggle_editor();                   // toggle raw source editor
 state.finish_connection(&target_id);     // complete edge creation
@@ -240,6 +244,7 @@ All possible canvas actions. The host maps its own keybinds onto these.
 `MoveLeft`, `MoveRight`, `MoveUp`, `MoveDown`, `EditOrConnect`,
 `OpenContextMenu`, `MenuUp`, `MenuDown`, `MenuSelect`, `MenuClose`,
 `CreateConnection`, `DeleteConnection`, `RenameNode`, `ResizeMode`,
+`CopyNodes`, `PasteNodes`, `DuplicateNodes`,
 `SetColor`, `DeleteNode`, `DeleteAllConnections`, `AddTextNode`, `AddGroup`,
 `ToggleGrid`, `ToggleEditorPane`, `CycleFocus`, `RenameConfirm`,
 `RenameCancel`, `ConfirmResize`, `CancelResize`, `EditorUnfocus`,

@@ -290,7 +290,10 @@ fn run_loop(
                     }
                     crossterm::event::Event::Mouse(mouse) => {
                         state.mouse_pos = Some((mouse.column, mouse.row));
-                        let _ = handle_pinstar_mouse(state, mouse, area.into());
+                        let outcome = handle_pinstar_mouse(state, mouse, area.into());
+                        if let Some(notice) = outcome.notice {
+                            state.footer_hint = notice.into();
+                        }
                     }
                     _ => {}
                 }

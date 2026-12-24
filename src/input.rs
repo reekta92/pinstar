@@ -57,6 +57,9 @@ pub enum PinstarAction {
     DeleteConnection,
     RenameNode,
     ResizeMode,
+    CopyNodes,
+    PasteNodes,
+    DuplicateNodes,
     SetColor,
     DeleteNode,
     DeleteAllConnections,
@@ -313,6 +316,29 @@ pub fn apply_action(
             state.sync_to_raw_editor();
             ActionOutcome::none()
         }
+        PinstarAction::CopyNodes => {
+            if state.copy_selected_nodes() {
+                ActionOutcome::notice("Copied selection")
+            } else {
+                ActionOutcome::notice("Select a node first to copy")
+            }
+        }
+        PinstarAction::PasteNodes => {
+            if state.paste_nodes() {
+                state.sync_to_raw_editor();
+                ActionOutcome::notice("Pasted selection")
+            } else {
+                ActionOutcome::notice("Nothing to paste")
+            }
+        }
+        PinstarAction::DuplicateNodes => {
+            if state.duplicate_selected_nodes() {
+                state.sync_to_raw_editor();
+                ActionOutcome::none()
+            } else {
+                ActionOutcome::notice("Select a node first to duplicate")
+            }
+        }
         // Host-routed editor/menu keys never reach apply_action; harmless no-op.
         _ => ActionOutcome::none(),
     }
@@ -448,6 +474,15 @@ pub fn execute_menu_action(
                 state.open_rename_popup(mode);
             }
             "Resize Node" => state.start_resize(),
+            "Duplicate Node" => {
+                state.duplicate_selected_nodes();
+            }
+            "Copy Node" => {
+                if state.copy_selected_nodes() {
+                    return ActionOutcome::notice("Copied selection");
+                }
+                return ActionOutcome::none();
+            }
             "Set Shape..." => state.open_shape_menu(menu_x, menu_y),
             "Set Color..." => state.open_color_menu(menu_x, menu_y, false),
             "Set Orientation..." => state.open_orientation_menu(menu_x, menu_y),
@@ -462,6 +497,13 @@ pub fn execute_menu_action(
             }
             "Add Group" => state.add_group(state.context_menu_pos.0, state.context_menu_pos.1),
             "Add Image Node" => state.trigger_image_picker = true,
+            "Paste" => {
+                if state.paste_nodes_at(state.context_menu_pos.0, state.context_menu_pos.1) {
+                    state.sync_to_raw_editor();
+                    return ActionOutcome::none();
+                }
+                return ActionOutcome::notice("Nothing to paste");
+            }
             _ => {}
         }
     }
@@ -565,8 +607,14 @@ pub fn handle_pinstar_mouse(
                 state.right_down_screen = Some((mouse.column, mouse.row));
                 state.marquee.on_down(cx, cy);
             } else {
-                let hit_node = state.node_at(cx, cy);
-                if hit_node.is_some() {
+                if let Some(id) = state.node_at(cx, cy) {
+                    if !state.selection.is_selected(&id) {
+                        state.selection.select_only(id);
+                    } else {
+                        state.selection.primary = Some(id.clone());
+                        state.selection.extra.remove(&id);
+                    }
+                    state.selected_edge_id = None;
                     state.open_context_menu(mouse.column, mouse.row, cx, cy);
                 } else if state.format.is_flowchart()
                     && state.format != SupportedFormat::Mermaid
@@ -641,9 +689,16 @@ pub fn handle_pinstar_mouse(
                     if state.select_edge_at(cx, cy).is_some() {
                         state.open_edge_context_menu(mouse.column, mouse.row);
                     } else {
-                        state.select_node_at(cx, cy);
-                        if state.selection.primary.is_none() {
-                            state.selection.clear_set();
+                        if let Some(id) = state.node_at(cx, cy) {
+                            if !state.selection.is_selected(&id) {
+                                state.selection.select_only(id);
+                            } else {
+                                state.selection.primary = Some(id.clone());
+                                state.selection.extra.remove(&id);
+                            }
+                            state.selected_edge_id = None;
+                        } else {
+                            state.selection.clear();
                             state.selected_edge_id = None;
                         }
                         state.open_context_menu(mouse.column, mouse.row, cx, cy);
@@ -666,6 +721,8 @@ pub fn handle_pinstar_mouse(
                     }
                 } else {
                     // Just a click: show add-node menu
+                    state.selection.clear();
+                    state.selected_edge_id = None;
                     state.context_menu_pos = (start.0, start.1);
                     state.open_context_menu(mouse.column, mouse.row, start.0, start.1);
                 }
@@ -715,8 +772,12 @@ pub fn handle_pinstar_mouse(
             }
 
             if let Some((menu_type, label, mx, my)) = menu_action {
-                execute_menu_action(state, &label, menu_type, mx, my);
-                return MouseOutcome::consumed();
+                let outcome = execute_menu_action(state, &label, menu_type, mx, my);
+                return MouseOutcome {
+                    consumed: true,
+                    notice: outcome.notice,
+                    clipboard: None,
+                };
             }
 
             // Edge-list overlay: clicking a row selects that edge and opens
@@ -1109,7 +1170,10 @@ pub fn handle_pinstar_event(
     }
 
     if let Some((menu_type, label, mx, my)) = menu_action {
-        execute_menu_action(state, &label, menu_type, mx, my);
+        let outcome = execute_menu_action(state, &label, menu_type, mx, my);
+        if let Some(notice) = outcome.notice {
+            state.footer_hint = notice.into();
+        }
         return true;
     } else if close_menu {
         return true;
@@ -1205,6 +1269,28 @@ pub fn handle_pinstar_event(
         }
         KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
             let _ = state.save();
+        }
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if state.copy_selected_nodes() {
+                state.footer_hint = "Copied selection".into();
+            } else {
+                state.footer_hint = "Select a node first to copy".into();
+            }
+        }
+        KeyCode::Char('v') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if state.paste_nodes() {
+                state.sync_to_raw_editor();
+                state.footer_hint = "Pasted selection".into();
+            } else {
+                state.footer_hint = "Nothing to paste".into();
+            }
+        }
+        KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            if state.duplicate_selected_nodes() {
+                state.sync_to_raw_editor();
+            } else {
+                state.footer_hint = "Select a node first to duplicate".into();
+            }
         }
         KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
             if state.format.is_flowchart() {
@@ -1480,5 +1566,124 @@ mod tests {
         );
 
         assert!(state.trigger_image_picker);
+    }
+
+    #[test]
+    fn copy_paste_and_duplicate_actions_and_shortcuts_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.canvas");
+        std::fs::write(
+            &path,
+            r#"{"nodes":[{"type":"text","id":"a","x":10,"y":20,"width":200,"height":100,"text":"Node A"}],"edges":[]}"#,
+        )
+        .unwrap();
+        let mut state = PinstarState::load(&path).unwrap();
+        let area = Rect::new(0, 0, 80, 24);
+        let ctx = ActionCtx { area, count: 1 };
+
+        // Empty selection / clipboard produce helpful notices.
+        assert_eq!(
+            apply_action(&mut state, PinstarAction::CopyNodes, &ctx).notice,
+            Some("Select a node first to copy")
+        );
+        assert_eq!(
+            apply_action(&mut state, PinstarAction::PasteNodes, &ctx).notice,
+            Some("Nothing to paste")
+        );
+        assert_eq!(
+            apply_action(&mut state, PinstarAction::DuplicateNodes, &ctx).notice,
+            Some("Select a node first to duplicate")
+        );
+
+        // Select and copy via standalone Ctrl+C, then paste via Ctrl+V.
+        state.selection.select_only("a".into());
+        let mut running = true;
+        handle_pinstar_event(
+            &mut state,
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &mut running,
+            area,
+        );
+        assert!(state.has_clipboard());
+        assert_eq!(state.footer_hint, "Copied selection");
+
+        handle_pinstar_event(
+            &mut state,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
+            &mut running,
+            area,
+        );
+        assert_eq!(state.data.nodes.len(), 2);
+
+        // Duplicate via Ctrl+D.
+        handle_pinstar_event(
+            &mut state,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+            &mut running,
+            area,
+        );
+        assert_eq!(state.data.nodes.len(), 3);
+
+        // Empty-space context menu exposes Paste once clipboard is populated.
+        state.selection.clear();
+        state.open_context_menu(5, 5, 200.0, 300.0);
+        let menu = state.context_menu.as_ref().unwrap();
+        assert!(menu.items.iter().any(|item| item.label == "Paste"));
+        let outcome = execute_menu_action(&mut state, "Paste", PinstarMenuType::Canvas, 5, 5);
+        assert!(outcome.notice.is_none());
+        assert_eq!(state.data.nodes.len(), 4);
+        let pasted_id = state.selection.primary.as_deref().unwrap();
+        assert_eq!(state.data.node(pasted_id).unwrap().pos(), (200.0, 300.0));
+
+        // Node context menu duplicates selection.
+        execute_menu_action(&mut state, "Duplicate Node", PinstarMenuType::Canvas, 5, 5);
+        assert_eq!(state.data.nodes.len(), 5);
+    }
+
+    #[test]
+    fn right_click_on_multi_selected_node_preserves_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.canvas");
+        std::fs::write(
+            &path,
+            r#"{"nodes":[{"type":"text","id":"a","x":0,"y":0,"width":200,"height":100,"text":"A"},
+                        {"type":"text","id":"b","x":300,"y":0,"width":200,"height":100,"text":"B"}],
+               "edges":[]}"#,
+        )
+        .unwrap();
+        let mut state = PinstarState::load(&path).unwrap();
+        state.viewport_x = 100.0;
+        state.viewport_y = 50.0;
+        state.zoom = 0.1;
+        let mut extra = std::collections::HashSet::new();
+        extra.insert("b".into());
+        state.selection.replace_set(extra, Some("a".into()));
+
+        let area = Rect::new(0, 0, 100, 30);
+        // Screen center maps to (viewport_x, viewport_y) = (100, 50), inside node "a".
+        handle_pinstar_mouse(
+            &mut state,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 50,
+                row: 14,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        );
+        handle_pinstar_mouse(
+            &mut state,
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Right),
+                column: 50,
+                row: 14,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        );
+        assert!(state.context_menu.is_some());
+        assert_eq!(state.selection.count(), 2);
+        assert!(state.selection.is_selected(&"a".to_string()));
+        assert!(state.selection.is_selected(&"b".to_string()));
     }
 }
