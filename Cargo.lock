@@ -1961,6 +1961,7 @@ dependencies = [
  "image",
  "lru 0.19.2",
  "merman-core-clin",
+ "pinstar-engine",
  "ratatui",
  "ratatui-image",
  "ratatui-textarea",
@@ -1971,6 +1972,15 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "yaml-rust2",
+]
+
+[[package]]
+name = "pinstar-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

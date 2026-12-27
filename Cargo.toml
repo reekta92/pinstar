@@ -24,7 +24,11 @@ image-defaults = ["images", "image/default"]
 # Native, read-only Mermaid previews; separate from the interactive canvas editor path.
 mermaid-preview = ["dep:merman-core", "dep:htmlize", "dep:unicode-segmentation", "dep:yaml-rust2"]
 
+[workspace]
+members = ["engine"]
+
 [dependencies]
+pinstar-engine = { version = "0.1.0", path = "engine" }
 ratatui = "0.30"
 crossterm = "0.29"
 ratatui-textarea = "0.9.3"

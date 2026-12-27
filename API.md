@@ -1,5 +1,7 @@
 # Pinstar Library API
 
+`pinstar-engine` reuses the native `data` types. `decode` validates without auto-layout. Pass the original saved JSON to `encode` to retain extensions. The host must validate file references and guard publication.
+
 Host-agnostic canvas/diagram engine for Obsidian-compatible `.canvas` files,
 Mermaid, DOT, and PlantUML flowcharts. Hosts own keybinds, status lines,
 dialogs, and the system clipboard; pinstar owns everything canvas-related.
